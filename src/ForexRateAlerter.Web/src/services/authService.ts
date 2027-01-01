@@ -20,6 +20,14 @@ export const login = async (credentials: LoginCredentials) => {
   return response.data;
 };
 
+export const requestPasswordReset = async (email: string) => {
+  await axios.post(`${API_URL}/forgot-password`, { email });
+};
+
+export const resetPassword = async (token: string, password: string) => {
+  await axios.post(`${API_URL}/reset-password`, { token, password });
+};
+
 export const register = async (userData: RegisterData) => {
   const response = await axios.post(`${API_URL}/register`, userData);
   return response.data;

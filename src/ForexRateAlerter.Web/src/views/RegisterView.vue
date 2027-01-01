@@ -115,14 +115,6 @@
               Creating account...
             </span>
           </button>
-
-          <!-- Terms -->
-          <p class="text-xs text-center text-gray-600">
-            By creating an account, you agree to our
-            <a href="#" class="text-green-600 hover:text-green-500 transition-colors duration-200">Terms of Service</a>
-            and
-            <a href="#" class="text-green-600 hover:text-green-500 transition-colors duration-200">Privacy Policy</a>
-          </p>
         </form>
 
         <!-- Sign In Link -->
