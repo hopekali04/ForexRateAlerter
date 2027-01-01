@@ -58,6 +58,7 @@ namespace ForexRateAlerter.Tests.Integration
 
         [Test]
         [Category("Live API")]
+        [Explicit("Calls the real rate API; needs an API key")]
         public async Task FetchAndStoreLatestRatesAsync_RealAPI_ShouldFetchAndStoreRates()
         {
             // Arrange

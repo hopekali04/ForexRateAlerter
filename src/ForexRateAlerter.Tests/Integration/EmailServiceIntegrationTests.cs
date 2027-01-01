@@ -35,6 +35,7 @@ namespace ForexRateAlerter.Tests.Integration
 
         [Test]
         [Category("Live SMTP")]
+        [Explicit("Sends a real email; needs SMTP credentials")]
         public async Task SendTestEmail_Should_Succeed()
         {
             // Arrange

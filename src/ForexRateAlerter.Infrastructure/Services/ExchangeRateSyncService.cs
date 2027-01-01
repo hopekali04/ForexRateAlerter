@@ -24,6 +24,7 @@ namespace ForexRateAlerter.Infrastructure.Services
 
         // FinTech Standard: Hourly calculation cycle as per 'resolution=1h' requirement
         private readonly TimeSpan _period = TimeSpan.FromHours(1);
+        private readonly TimeSpan _retryDelay = TimeSpan.FromMinutes(5);
 
         public ExchangeRateSyncService(
             IHttpClientFactory httpClientFactory,
@@ -50,46 +51,26 @@ namespace ForexRateAlerter.Infrastructure.Services
             _logger.LogInformation("║ Algorithm: Triangular Arbitrage (USD Base)          ║");
             _logger.LogInformation("═══════════════════════════════════════════════════════");
 
-            try
+            while (!stoppingToken.IsCancellationRequested)
             {
-                // Initial run (immediate)
-                _logger.LogInformation("Starting INITIAL calculation cycle...");
-                await SyncAndCalculateRatesAsync(stoppingToken, isInitialRun: true);
-                _logger.LogInformation("Initial cycle COMPLETE. Next cycle in {Delay}", _period);
-            }
-            catch (Exception ex)
-            {
-                _logger.LogError(ex, "FATAL ERROR during initial sync. Service cannot continue.");
-                throw; // Rethrow to surface configuration issues
-            }
-
-            using var timer = new PeriodicTimer(_period);
-
-            while (
-                await timer.WaitForNextTickAsync(stoppingToken)
-                && !stoppingToken.IsCancellationRequested
-            )
-            {
+                // An exception escaping here would stop the whole API, so a failed cycle is retried instead.
+                var succeeded = false;
                 try
                 {
-                    await SyncAndCalculateRatesAsync(stoppingToken, isInitialRun: false);
+                    succeeded = await SyncAndCalculateRatesAsync(stoppingToken);
                 }
-                catch (Exception ex)
+                catch (Exception ex) when (!stoppingToken.IsCancellationRequested)
                 {
-                    _logger.LogError(
-                        ex,
-                        "CRITICAL: Synthetic engine cycle failed. Will retry next cycle."
-                    );
+                    _logger.LogError(ex, "Rate sync failed. Retrying in {Delay}", _retryDelay);
                 }
+
+                await Task.Delay(succeeded ? _period : _retryDelay, stoppingToken);
             }
 
             _logger.LogInformation("Synthetic Exchange Rate Engine STOPPED.");
         }
 
-        private async Task SyncAndCalculateRatesAsync(
-            CancellationToken stoppingToken,
-            bool isInitialRun
-        )
+        private async Task<bool> SyncAndCalculateRatesAsync(CancellationToken stoppingToken)
         {
             using var scope = _scopeFactory.CreateScope();
             var context = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
@@ -100,128 +81,87 @@ namespace ForexRateAlerter.Infrastructure.Services
             const string masterBase = "USD";
             var currencies = string.Join(",", _apiSettings.SupportedCurrencies);
 
-            try
+            _logger.LogInformation("Fetching master pricing feed for {Base}...", masterBase);
+
+            // Construct URL based on docs: /latest?base=USD&currencies=...&resolution=1h&places=6
+            // Note: 'amount' defaults to 1, 'format' defaults to json
+            var url =
+                $"latest?base={masterBase}&currencies={currencies}&resolution=1h&places=6&api_key={_apiSettings.Key}";
+
+            var response = await client.GetAsync(url, stoppingToken);
+            response.EnsureSuccessStatusCode();
+
+            var content = await response.Content.ReadAsStringAsync(stoppingToken);
+            var data = JsonSerializer.Deserialize<FxRatesApiResponse>(content, _jsonOptions);
+
+            if (data?.Success != true || data.Rates == null)
             {
-                _logger.LogInformation("Fetching master pricing feed for {Base}...", masterBase);
+                _logger.LogWarning(
+                    "Master feed empty or invalid. Success: {Success}",
+                    data?.Success
+                );
+                return false;
+            }
 
-                // Construct URL based on docs: /latest?base=USD&currencies=...&resolution=1h&places=6
-                // Note: 'amount' defaults to 1, 'format' defaults to json
-                var url =
-                    $"latest?base={masterBase}&currencies={currencies}&resolution=1h&places=6&api_key={_apiSettings.Key}";
+            var timestamp = DateTime.UtcNow;
+            int updates = 0;
+            int historyInserts = 0;
+            bool heartbeatUpdates = false;
 
-                var response = await client.GetAsync(url, stoppingToken);
-                response.EnsureSuccessStatusCode();
+            // 2. Load Current State (For Change Detection)
+            // Use database-side grouping to get only the latest rate for each pair
+            var existingRates = await context
+                .ExchangeRates.GroupBy(r => new { r.BaseCurrency, r.TargetCurrency })
+                .Select(g => g.OrderByDescending(r => r.Timestamp).First())
+                .ToDictionaryAsync(
+                    r => $"{r.BaseCurrency}-{r.TargetCurrency}",
+                    r => r,
+                    stoppingToken
+                );
 
-                var content = await response.Content.ReadAsStringAsync(stoppingToken);
-                var data = JsonSerializer.Deserialize<FxRatesApiResponse>(content, _jsonOptions);
-
-                if (data?.Success != true || data.Rates == null)
+            // 3. Matrix Calculation: O(N^2)
+            // We generate a rate for EVERY permutation of our supported currencies
+            foreach (var baseSym in _apiSettings.SupportedCurrencies)
+            {
+                foreach (var targetSym in _apiSettings.SupportedCurrencies)
                 {
-                    _logger.LogWarning(
-                        "Master feed empty or invalid. Success: {Success}",
-                        data?.Success
-                    );
-                    return;
-                }
+                    if (baseSym == targetSym)
+                        continue;
 
-                var timestamp = DateTime.UtcNow;
-                int updates = 0;
-                int historyInserts = 0;
-                bool heartbeatUpdates = false;
+                    // SAFETY: Check if we have the ingredients
+                    // logic: Rate(A->B) = Rate(USD->B) / Rate(USD->A)
+                    // Handle USD explicitly since it won't be in the rates dictionary when USD is the base
+                    decimal usdToBaseRate;
+                    if (baseSym == masterBase)
+                        usdToBaseRate = 1m;
+                    else if (!data.Rates.TryGetValue(baseSym, out usdToBaseRate))
+                        continue;
 
-                // 2. Load Current State (For Change Detection)
-                // Use database-side grouping to get only the latest rate for each pair
-                var existingRates = await context
-                    .ExchangeRates.GroupBy(r => new { r.BaseCurrency, r.TargetCurrency })
-                    .Select(g => g.OrderByDescending(r => r.Timestamp).First())
-                    .ToDictionaryAsync(
-                        r => $"{r.BaseCurrency}-{r.TargetCurrency}",
-                        r => r,
-                        stoppingToken
-                    );
+                    decimal usdToTargetRate;
+                    if (targetSym == masterBase)
+                        usdToTargetRate = 1m;
+                    else if (!data.Rates.TryGetValue(targetSym, out usdToTargetRate))
+                        continue;
 
-                // 3. Matrix Calculation: O(N^2)
-                // We generate a rate for EVERY permutation of our supported currencies
-                foreach (var baseSym in _apiSettings.SupportedCurrencies)
-                {
-                    foreach (var targetSym in _apiSettings.SupportedCurrencies)
+                    if (usdToBaseRate == 0)
+                        continue; // Divide by zero guard
+
+                    // FINTECH MANDATE: High precision intermediate calculation
+                    // We round to 6 decimals as requested in the API call "places=6" to match input precision
+                    decimal calculatedRate = Math.Round(usdToTargetRate / usdToBaseRate, 6);
+
+                    string pairKey = $"{baseSym}-{targetSym}";
+                    string sourceLabel = "FxRates-Synthetic";
+
+                    // 4. Persistence Logic
+                    if (existingRates.TryGetValue(pairKey, out var existingEntity))
                     {
-                        if (baseSym == targetSym)
-                            continue;
-
-                        // SAFETY: Check if we have the ingredients
-                        // logic: Rate(A->B) = Rate(USD->B) / Rate(USD->A)
-                        // Handle USD explicitly since it won't be in the rates dictionary when USD is the base
-                        decimal usdToBaseRate;
-                        if (baseSym == masterBase)
-                            usdToBaseRate = 1m;
-                        else if (!data.Rates.TryGetValue(baseSym, out usdToBaseRate))
-                            continue;
-
-                        decimal usdToTargetRate;
-                        if (targetSym == masterBase)
-                            usdToTargetRate = 1m;
-                        else if (!data.Rates.TryGetValue(targetSym, out usdToTargetRate))
-                            continue;
-
-                        if (usdToBaseRate == 0)
-                            continue; // Divide by zero guard
-
-                        // FINTECH MANDATE: High precision intermediate calculation
-                        // We round to 6 decimals as requested in the API call "places=6" to match input precision
-                        decimal calculatedRate = Math.Round(usdToTargetRate / usdToBaseRate, 6);
-
-                        string pairKey = $"{baseSym}-{targetSym}";
-                        string sourceLabel = "FxRates-Synthetic";
-
-                        // 4. Persistence Logic
-                        if (existingRates.TryGetValue(pairKey, out var existingEntity))
+                        // Change Detection: Only log history if price moved
+                        // We use a small epsilon for floating point comparison safe-guarding
+                        if (Math.Abs(existingEntity.Rate - calculatedRate) > 0.000001m)
                         {
-                            // Change Detection: Only log history if price moved
-                            // We use a small epsilon for floating point comparison safe-guarding
-                            if (Math.Abs(existingEntity.Rate - calculatedRate) > 0.000001m)
-                            {
-                                // A. Add to History (Preserve OLD state in history before updating)
-                                // Actually, standard practice means we log the NEW state to history as a point-in-time snapshot
-                                context.ExchangeRateHistory.Add(
-                                    new Core.Models.ExchangeRateHistory
-                                    {
-                                        BaseCurrency = baseSym,
-                                        TargetCurrency = targetSym,
-                                        Rate = calculatedRate,
-                                        Source = sourceLabel,
-                                        CreatedAt = timestamp,
-                                    }
-                                );
-                                historyInserts++;
-
-                                // B. Update Latest Reference
-                                existingEntity.Rate = calculatedRate;
-                                existingEntity.Timestamp = timestamp;
-                                existingEntity.Source = sourceLabel;
-                                updates++;
-                            }
-                            else
-                            {
-                                // Heartbeat update
-                                existingEntity.Timestamp = timestamp;
-                                heartbeatUpdates = true;
-                            }
-                        }
-                        else
-                        {
-                            // New Pair Found (First Run)
-                            var newRate = new Core.Models.ExchangeRate
-                            {
-                                BaseCurrency = baseSym,
-                                TargetCurrency = targetSym,
-                                Rate = calculatedRate,
-                                Timestamp = timestamp,
-                                Source = sourceLabel,
-                            };
-                            context.ExchangeRates.Add(newRate);
-
-                            // Initial history point
+                            // A. Add to History (Preserve OLD state in history before updating)
+                            // Actually, standard practice means we log the NEW state to history as a point-in-time snapshot
                             context.ExchangeRateHistory.Add(
                                 new Core.Models.ExchangeRateHistory
                                 {
@@ -232,34 +172,66 @@ namespace ForexRateAlerter.Infrastructure.Services
                                     CreatedAt = timestamp,
                                 }
                             );
-                            updates++;
                             historyInserts++;
+
+                            // B. Update Latest Reference
+                            existingEntity.Rate = calculatedRate;
+                            existingEntity.Timestamp = timestamp;
+                            existingEntity.Source = sourceLabel;
+                            updates++;
+                        }
+                        else
+                        {
+                            // Heartbeat update
+                            existingEntity.Timestamp = timestamp;
+                            heartbeatUpdates = true;
                         }
                     }
-                }
+                    else
+                    {
+                        // New Pair Found (First Run)
+                        var newRate = new Core.Models.ExchangeRate
+                        {
+                            BaseCurrency = baseSym,
+                            TargetCurrency = targetSym,
+                            Rate = calculatedRate,
+                            Timestamp = timestamp,
+                            Source = sourceLabel,
+                        };
+                        context.ExchangeRates.Add(newRate);
 
-                if (updates > 0 || historyInserts > 0 || heartbeatUpdates)
-                {
-                    await context.SaveChangesAsync(stoppingToken);
-                    _logger.LogInformation(
-                        "Synthetic Cycle Complete. Updated {UpdateCount} rates. Generated {HistoryCount} history points.",
-                        updates,
-                        historyInserts
-                    );
-                }
-                else
-                {
-                    _logger.LogInformation("Synthetic Cycle Complete. No rate changes detected.");
+                        // Initial history point
+                        context.ExchangeRateHistory.Add(
+                            new Core.Models.ExchangeRateHistory
+                            {
+                                BaseCurrency = baseSym,
+                                TargetCurrency = targetSym,
+                                Rate = calculatedRate,
+                                Source = sourceLabel,
+                                CreatedAt = timestamp,
+                            }
+                        );
+                        updates++;
+                        historyInserts++;
+                    }
                 }
             }
-            catch (Exception ex)
+
+            if (updates > 0 || historyInserts > 0 || heartbeatUpdates)
             {
-                _logger.LogError(ex, "Detailed Failure in Pricing Engine.");
-                if (isInitialRun)
-                {
-                    throw; // Rethrow on initial run to surface configuration issues
-                }
+                await context.SaveChangesAsync(stoppingToken);
+                _logger.LogInformation(
+                    "Synthetic Cycle Complete. Updated {UpdateCount} rates. Generated {HistoryCount} history points.",
+                    updates,
+                    historyInserts
+                );
             }
+            else
+            {
+                _logger.LogInformation("Synthetic Cycle Complete. No rate changes detected.");
+            }
+
+            return true;
         }
     }
 

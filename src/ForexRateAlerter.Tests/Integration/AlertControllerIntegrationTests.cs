@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
 using Microsoft.EntityFrameworkCore;
 using System.Net;
 using System.Net.Http.Headers;
@@ -26,8 +27,20 @@ namespace ForexRateAlerter.Tests.Integration
             _factory = new WebApplicationFactory<Program>()
                 .WithWebHostBuilder(builder =>
                 {
+                    builder.UseSetting("Jwt:Key", "test-signing-key-that-is-at-least-32-chars");
+                    builder.UseSetting("Jwt:Issuer", "tests");
+                    builder.UseSetting("Jwt:Audience", "tests");
                     builder.ConfigureServices(services =>
                     {
+                        // The background jobs would call external APIs
+                        foreach (var job in services
+                            .Where(d => d.ServiceType == typeof(IHostedService)
+                                && d.ImplementationType?.Assembly == typeof(ApplicationDbContext).Assembly)
+                            .ToList())
+                        {
+                            services.Remove(job);
+                        }
+
                         // Replace the database with in-memory database for testing
                         var descriptor = services.SingleOrDefault(
                             d => d.ServiceType == typeof(DbContextOptions<ApplicationDbContext>));
