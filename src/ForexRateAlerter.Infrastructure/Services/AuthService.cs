@@ -214,7 +214,7 @@ namespace ForexRateAlerter.Infrastructure.Services
 
             if (user == null || !PasswordTokens.IsValidReset(token, user, _configuration["Jwt:Key"]!, DateTimeOffset.UtcNow))
             {
-                return (false, "This reset link has expired or was already used. Please request a new one.");
+                return (false, "This reset link has expired or was already used.");
             }
 
             user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
