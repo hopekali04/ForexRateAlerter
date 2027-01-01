@@ -2,14 +2,14 @@
   <div class="border border-blueprint-border bg-blueprint-surface">
     <!-- Control Bar -->
     <div class="border-b border-blueprint-border bg-blueprint-bg px-4 py-3">
-      <div class="flex flex-wrap items-center gap-4">
+      <div class="flex flex-wrap items-center gap-3 md:gap-4">
         <!-- Currency Pair Selector -->
         <div class="flex items-center gap-2">
           <label class="text-xs font-medium text-blueprint-text-secondary uppercase tracking-wide">Pair:</label>
           <select 
             v-model="selectedPair"
             @change="handlePairChange"
-            class="bg-blueprint-surface border border-blueprint-border text-blueprint-text font-mono text-sm px-3 py-1.5 focus:outline-none focus:border-blueprint-primary"
+            class="min-h-[44px] md:min-h-0 bg-blueprint-surface border border-blueprint-border text-blueprint-text font-mono text-sm pl-3 pr-8 py-1.5 focus:outline-none focus:border-blueprint-primary"
           >
             <option v-for="pair in popularPairs" :key="pair.value" :value="pair.value">
               {{ pair.label }}
@@ -26,7 +26,7 @@
               :key="tf"
               @click="selectedTimeframe = tf"
               :class="[
-                'px-3 py-1.5 text-xs font-medium transition-colors',
+                'min-h-[44px] md:min-h-0 px-3 py-1.5 text-xs font-medium transition-colors',
                 selectedTimeframe === tf 
                   ? 'bg-blueprint-primary text-white' 
                   : 'bg-blueprint-surface text-blueprint-text hover:bg-blueprint-bg'
@@ -46,7 +46,7 @@
               :key="type.value"
               @click="selectedChartType = type.value"
               :class="[
-                'px-3 py-1.5 text-xs font-medium transition-colors',
+                'min-h-[44px] md:min-h-0 px-3 py-1.5 text-xs font-medium transition-colors',
                 selectedChartType === type.value 
                   ? 'bg-blueprint-primary text-white' 
                   : 'bg-blueprint-surface text-blueprint-text hover:bg-blueprint-bg'
@@ -57,25 +57,11 @@
           </div>
         </div>
 
-        <!-- Indicator Selector -->
-        <div class="flex items-center gap-2">
-          <label class="text-xs font-medium text-blueprint-text-secondary uppercase tracking-wide">Indicator:</label>
-          <select 
-            v-model="selectedIndicator"
-            class="bg-blueprint-surface border border-blueprint-border text-blueprint-text text-sm px-3 py-1.5 focus:outline-none focus:border-blueprint-primary"
-          >
-            <option value="none">None</option>
-            <option value="sma20">SMA 20</option>
-            <option value="ema50">EMA 50</option>
-            <option value="bollinger">Bollinger Bands</option>
-          </select>
-        </div>
-
         <!-- Refresh Button -->
         <button
           @click="fetchChartData"
           :disabled="isLoading"
-          class="ml-auto px-3 py-1.5 border border-blueprint-border bg-blueprint-surface text-blueprint-text text-xs font-medium hover:bg-blueprint-bg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
+          class="ml-auto min-h-[44px] md:min-h-0 px-3 py-1.5 border border-blueprint-border bg-blueprint-surface text-blueprint-text text-xs font-medium hover:bg-blueprint-bg disabled:opacity-50 disabled:cursor-not-allowed transition-colors"
         >
           {{ isLoading ? 'Loading...' : 'Refresh' }}
         </button>
@@ -83,7 +69,7 @@
     </div>
 
     <!-- Chart Container -->
-    <div class="relative" style="height: 500px;">
+    <div class="relative h-[320px] md:h-[500px]">
       <!-- Loading State -->
       <div v-if="isLoading" class="absolute inset-0 flex items-center justify-center bg-blueprint-surface bg-opacity-90 z-10">
         <div class="text-center">
@@ -120,29 +106,29 @@
 
     <!-- Chart Footer: Stats -->
     <div v-if="latestCandle" class="border-t border-blueprint-border bg-blueprint-bg px-4 py-2">
-      <div class="flex items-center gap-6 text-xs">
+      <div class="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
         <div class="flex items-center gap-2">
-          <span class="text-blueprint-text-secondary uppercase tracking-wide">O:</span>
-          <span class="font-mono text-blueprint-text">{{ latestCandle.open.toFixed(4) }}</span>
+          <span class="text-blueprint-text-secondary uppercase tracking-wide">Open</span>
+          <span class="font-mono text-blueprint-text">{{ formatRate(latestCandle.open) }}</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-blueprint-text-secondary uppercase tracking-wide">H:</span>
-          <span class="font-mono text-blueprint-text">{{ latestCandle.high.toFixed(4) }}</span>
+          <span class="text-blueprint-text-secondary uppercase tracking-wide">High</span>
+          <span class="font-mono text-blueprint-text">{{ formatRate(latestCandle.high) }}</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-blueprint-text-secondary uppercase tracking-wide">L:</span>
-          <span class="font-mono text-blueprint-text">{{ latestCandle.low.toFixed(4) }}</span>
+          <span class="text-blueprint-text-secondary uppercase tracking-wide">Low</span>
+          <span class="font-mono text-blueprint-text">{{ formatRate(latestCandle.low) }}</span>
         </div>
         <div class="flex items-center gap-2">
-          <span class="text-blueprint-text-secondary uppercase tracking-wide">C:</span>
+          <span class="text-blueprint-text-secondary uppercase tracking-wide">Close</span>
           <span 
             class="font-mono font-semibold"
             :class="latestCandle.close >= latestCandle.open ? 'text-blueprint-primary' : 'text-blueprint-error'"
           >
-            {{ latestCandle.close.toFixed(4) }}
+            {{ formatRate(latestCandle.close) }}
           </span>
         </div>
-        <div class="ml-auto text-blueprint-text-secondary">
+        <div class="text-blueprint-text-secondary">
           {{ formatTimestamp(latestCandle.time) }}
         </div>
       </div>
@@ -155,6 +141,7 @@ import { ref, onMounted, onUnmounted, watch } from 'vue';
 import { createChart, CandlestickSeries, LineSeries, AreaSeries } from 'lightweight-charts';
 import type { IChartApi, ISeriesApi, CandlestickData, LineData } from 'lightweight-charts';
 import { getOHLCData, type OHLCDataPoint } from '@/services/exchangeRateService';
+import { formatRate } from '@/utils/formatters';
 
 // Types
 interface OHLCCandle {
@@ -177,8 +164,8 @@ const popularPairs = [
   { label: 'EUR/GBP', value: 'EUR/GBP' },
 ];
 
-// Timeframe options
-const timeframes = ['1m', '5m', '15m', '1h', '1D'];
+// Rates are collected hourly, so there is nothing finer to show
+const timeframes = ['1h', '1D'];
 
 // Chart types
 const chartTypes = [
@@ -192,7 +179,6 @@ const chartContainer = ref<HTMLElement | null>(null);
 const selectedPair = ref('EUR/USD');
 const selectedTimeframe = ref('1h');
 const selectedChartType = ref('area');
-const selectedIndicator = ref('none');
 const isLoading = ref(false);
 const error = ref<string | null>(null);
 const candleCount = ref(0);
@@ -203,20 +189,12 @@ let chart: IChartApi | null = null;
 let series: ISeriesApi<'Candlestick'> | ISeriesApi<'Line'> | ISeriesApi<'Area'> | null = null;
 let refreshInterval: ReturnType<typeof setInterval> | null = null;
 
-// Handle window resize
-const handleResize = () => {
-  if (chart && chartContainer.value) {
-    chart.applyOptions({ width: chartContainer.value.clientWidth });
-  }
-};
-
 // Initialize chart
 const initChart = () => {
   if (!chartContainer.value) return;
 
   chart = createChart(chartContainer.value, {
-    width: chartContainer.value.clientWidth,
-    height: 500,
+    autoSize: true,
     layout: {
       background: { color: '#FFFFFF' },
       textColor: '#0F172A',
@@ -249,10 +227,10 @@ const initChart = () => {
   });
 
   createSeries();
-
-  // Attach resize listener
-  window.addEventListener('resize', handleResize);
 };
+
+// The library's default of 2 decimals would hide most currency moves
+const priceFormat = { type: 'custom' as const, minMove: 0.000001, formatter: (price: number) => formatRate(price) };
 
 // Create series based on chart type
 const createSeries = () => {
@@ -265,6 +243,7 @@ const createSeries = () => {
 
   if (selectedChartType.value === 'candlestick') {
     series = chart.addSeries(CandlestickSeries, {
+      priceFormat,
       upColor: '#22C55E',
       downColor: '#EF4444',
       borderUpColor: '#22C55E',
@@ -274,11 +253,13 @@ const createSeries = () => {
     });
   } else if (selectedChartType.value === 'line') {
     series = chart.addSeries(LineSeries, {
+      priceFormat,
       color: '#22C55E',
       lineWidth: 2,
     });
   } else if (selectedChartType.value === 'area') {
     series = chart.addSeries(AreaSeries, {
+      priceFormat,
       topColor: 'rgba(34, 197, 94, 0.4)',
       bottomColor: 'rgba(34, 197, 94, 0.0)',
       lineColor: '#22C55E',
@@ -395,6 +376,5 @@ onUnmounted(() => {
   if (chart) {
     chart.remove();
   }
-  window.removeEventListener('resize', handleResize);
 });
 </script>

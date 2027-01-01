@@ -1,6 +1,6 @@
 <template>
-  <div class="min-h-screen bg-slate-50">
-    <div class="px-6 py-8 mx-auto max-w-7xl lg:px-8">
+  <div class="min-h-full bg-slate-50">
+    <div class="p-4 md:px-6 md:py-8 mx-auto max-w-7xl lg:px-8">
       <!-- Header Section -->
       <div class="mb-8">
         <div class="text-center md:text-left">

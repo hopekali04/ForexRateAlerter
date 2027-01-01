@@ -1,5 +1,5 @@
 <template>
-  <div class="border-b border-blueprint-border bg-blueprint-surface overflow-hidden mt-3">
+  <div class="border-b border-blueprint-border bg-blueprint-surface overflow-hidden">
     <div class="ticker-wrapper">
       <div v-if="isLoading" class="flex items-center justify-center h-full">
         <span class="font-sans text-xs text-blueprint-text-secondary">Loading rates...</span>
@@ -8,46 +8,19 @@
         <span class="font-sans text-xs text-blueprint-text-secondary">No rates available</span>
       </div>
       <div v-else class="ticker-content">
-        <div 
-          v-for="(rate, index) in tickerRates" 
-          :key="`${rate.pair}-${index}`"
-          class="ticker-item"
-        >
-          <span class="font-sans text-xs font-semibold text-blueprint-text uppercase">{{ rate.pair }}</span>
-          <span 
-            class="font-mono text-xs font-bold ml-2"
-            :class="rate.change >= 0 ? 'text-blueprint-primary' : 'text-blueprint-error'"
+        <!-- The list is rendered twice so that the loop has no gap -->
+        <template v-for="copy in 2" :key="copy">
+          <div
+            v-for="rate in tickerRates"
+            :key="`${rate.baseCurrency}/${rate.targetCurrency}`"
+            class="ticker-item"
+            :aria-hidden="copy === 2"
           >
-            {{ rate.rate }}
-          </span>
-          <span 
-            class="font-mono text-xs ml-1"
-            :class="rate.change >= 0 ? 'text-blueprint-primary' : 'text-blueprint-error'"
-          >
-            {{ rate.change >= 0 ? '▲' : '▼' }} {{ Math.abs(rate.change).toFixed(2) }}%
-          </span>
-        </div>
-        <!-- Duplicate content for seamless animation -->
-        <div 
-          v-for="(rate, index) in tickerRates" 
-          :key="`${rate.pair}-${index}-clone`"
-          class="ticker-item"
-          aria-hidden="true"
-        >
-          <span class="font-sans text-xs font-semibold text-blueprint-text uppercase">{{ rate.pair }}</span>
-          <span 
-            class="font-mono text-xs font-bold ml-2"
-            :class="rate.change >= 0 ? 'text-blueprint-primary' : 'text-blueprint-error'"
-          >
-            {{ rate.rate }}
-          </span>
-          <span 
-            class="font-mono text-xs ml-1"
-            :class="rate.change >= 0 ? 'text-blueprint-primary' : 'text-blueprint-error'"
-          >
-            {{ rate.change >= 0 ? '▲' : '▼' }} {{ Math.abs(rate.change).toFixed(2) }}%
-          </span>
-        </div>
+            <span class="font-sans text-xs font-semibold text-blueprint-text">{{ rate.baseCurrency }}/{{ rate.targetCurrency }}</span>
+            <span class="font-mono text-xs font-bold ml-2 text-blueprint-text">{{ formatRate(rate.rate) }}</span>
+            <span class="font-mono text-xs ml-2" :class="trendTextClass(rate.change24h)">{{ formatChange(rate.change24h) }}</span>
+          </div>
+        </template>
       </div>
     </div>
   </div>
@@ -56,14 +29,9 @@
 <script setup lang="ts">
 import { ref, onMounted, onUnmounted } from 'vue';
 import { getEnrichedRates, type EnrichedExchangeRate } from '@/services/exchangeRateService';
+import { formatChange, formatRate, trendTextClass } from '@/utils/formatters';
 
-interface TickerRate {
-  pair: string;
-  rate: string;
-  change: number;
-}
-
-const tickerRates = ref<TickerRate[]>([]);
+const tickerRates = ref<EnrichedExchangeRate[]>([]);
 const isLoading = ref(true);
 
 let updateInterval: number | null = null;
@@ -74,17 +42,7 @@ const fetchRates = async () => {
     const response = await getEnrichedRates();
     
     if (response?.rates && Array.isArray(response.rates)) {
-      // Transform API data to ticker format
-      tickerRates.value = response.rates.slice(0, 15).map((rate: EnrichedExchangeRate) => {
-        const pair = `${rate.baseCurrency}/${rate.targetCurrency}`;
-        
-        return {
-          pair,
-          rate: rate.rate.toFixed(4),
-          // Backend provides the true 24h change percentage
-          change: parseFloat(rate.change24h.toFixed(2)) 
-        };
-      });
+      tickerRates.value = response.rates.slice(0, 15);
     }
     
     isLoading.value = false;
@@ -121,6 +79,8 @@ onUnmounted(() => {
 
 .ticker-content {
   display: flex;
+  width: max-content;
+  height: 100%;
   animation: ticker 30s linear infinite;
   white-space: nowrap;
 }
@@ -138,6 +98,16 @@ onUnmounted(() => {
   }
   100% {
     transform: translateX(-50%);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ticker-wrapper {
+    overflow-x: auto;
+  }
+
+  .ticker-content {
+    animation: none;
   }
 }
 

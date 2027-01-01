@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia';
-import { ref, computed } from 'vue';
+import { ref } from 'vue';
 import { getLatestRates, type ExchangeRate } from '@/services/exchangeRateService';
 
 export const useExchangeStore = defineStore('exchange', () => {
@@ -15,7 +15,7 @@ export const useExchangeStore = defineStore('exchange', () => {
       const response = await getLatestRates();
       rates.value = response.rates;
       lastUpdated.value = new Date();
-    } catch (err: any) {
+    } catch (err) {
       console.error('Failed to fetch rates', err);
       // If we fail, we keep old rates but set error
       error.value = 'Failed to update rates';

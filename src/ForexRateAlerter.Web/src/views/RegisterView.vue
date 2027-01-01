@@ -5,7 +5,7 @@
     
     <!-- Register Card -->
     <div class="relative w-full max-w-md">
-      <div class="bg-white border border-solid border-gray-300 p-8">
+      <div class="bg-white border border-solid border-gray-300 p-6 sm:p-8">
         <!-- Header -->
         <div class="text-center mb-8">
           <div class="mx-auto w-12 h-12 bg-green-500 border border-solid border-gray-300 flex items-center justify-center mb-6">
@@ -73,15 +73,18 @@
                 <input
                   :type="showPassword ? 'text' : 'password'"
                   id="password"
+                  autocomplete="new-password"
+                  minlength="8"
                   v-model="password"
                   class="block w-full px-4 py-3 text-slate-900 placeholder-gray-500 bg-white border border-solid border-gray-300 focus:outline-none focus:border-green-500 transition-all duration-200"
-                  placeholder="Create a strong password"
+                  placeholder="At least 8 characters"
                   required
                 />
                 <button
                   type="button"
+                  :aria-label="showPassword ? 'Hide password' : 'Show password'"
                   @click="showPassword = !showPassword"
-                  class="absolute inset-y-0 right-0 flex items-center pr-4 text-gray-400 hover:text-gray-600 transition-colors duration-200"
+                  class="absolute inset-y-0 right-0 flex w-12 items-center justify-center text-gray-400 hover:text-gray-600 transition-colors duration-200"
                 >
                   <svg v-if="showPassword" class="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.5" d="M13.875 18.825A10.05 10.05 0 0112 19c-4.478 0-8.268-2.943-9.543-7a9.97 9.97 0 011.563-3.029m5.858.908a3 3 0 114.243 4.243M9.878 9.878l4.242 4.242M9.878 9.878L3 3m6.878 6.878L21 21"/>
@@ -94,6 +97,8 @@
               </div>
             </div>
           </div>
+
+          <p v-if="errorMessage" role="alert" class="text-sm text-red-700 bg-red-50 border border-red-200 px-3 py-2">{{ errorMessage }}</p>
 
           <!-- Create Account Button -->
           <button
@@ -138,6 +143,7 @@
 import { ref } from 'vue';
 import { useRouter } from 'vue-router';
 import { register } from '@/services/authService';
+import { apiError } from '@/utils/apiError';
 
 const firstName = ref('');
 const lastName = ref('');
@@ -145,6 +151,7 @@ const email = ref('');
 const password = ref('');
 const showPassword = ref(false);
 const isLoading = ref(false);
+const errorMessage = ref('');
 const router = useRouter();
 
 const handleRegister = async () => {
@@ -152,15 +159,17 @@ const handleRegister = async () => {
   
   try {
     isLoading.value = true;
+    errorMessage.value = '';
     await register({
       firstName: firstName.value,
       lastName: lastName.value,
       email: email.value,
       password: password.value,
     });
-    router.push('/login');
+    router.push({ name: 'login', query: { reason: 'registered' } });
   } catch (error) {
     console.error('Registration failed:', error);
+    errorMessage.value = apiError(error, 'Could not create your account. Please try again.');
   } finally {
     isLoading.value = false;
   }

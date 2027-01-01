@@ -1,7 +1,7 @@
 <template>
   <div class="min-h-screen bg-slate-50 font-sans">
     <!-- Authenticated Layout: Sidebar + Content -->
-    <div v-if="authStore.token" class="flex h-screen">
+    <div v-if="authStore.token" class="flex flex-col md:flex-row h-screen h-dvh">
       <!-- Desktop Sidebar -->
       <aside class="hidden md:flex md:w-64 bg-blueprint-surface border-r border-blueprint-border flex-col flex-shrink-0">
         <!-- User Section -->
@@ -47,18 +47,21 @@
         </div>
       </aside>
 
-      <!-- Mobile Sidebar Toggle -->
-      <div class="md:hidden fixed top-4 left-4 z-50">
+      <!-- Mobile Top Bar -->
+      <header class="md:hidden flex-shrink-0 h-14 flex items-center gap-2 px-2 bg-blueprint-surface border-b border-blueprint-border">
         <button
-          @click="mobileSidebarOpen = !mobileSidebarOpen"
-          class="p-2 border border-blueprint-border bg-white hover:bg-blueprint-bg transition-colors"
-          title="Toggle menu"
+          type="button"
+          aria-label="Open menu"
+          :aria-expanded="mobileSidebarOpen"
+          class="w-11 h-11 flex items-center justify-center hover:bg-blueprint-bg transition-colors"
+          @click="mobileSidebarOpen = true"
         >
-          <svg class="w-5 h-5 text-blueprint-text" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <svg class="w-6 h-6 text-blueprint-text" fill="none" stroke="currentColor" viewBox="0 0 24 24">
             <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M4 6h16M4 12h16M4 18h16" />
           </svg>
         </button>
-      </div>
+        <span class="font-sans text-sm font-bold text-blueprint-text">Forex Rate Alerter</span>
+      </header>
 
       <!-- Mobile Sidebar Overlay -->
       <Transition name="sidebar">
@@ -69,7 +72,7 @@
       <Transition name="sidebar">
         <aside v-if="mobileSidebarOpen" class="md:hidden fixed left-0 top-0 h-full w-64 bg-blueprint-surface border-r border-blueprint-border flex flex-col z-40 overflow-y-auto">
           <!-- User Section -->
-          <div class="border-b border-blueprint-border p-6">
+          <div class="border-b border-blueprint-border p-4 flex items-center justify-between">
             <div class="flex items-center">
               <div class="w-10 h-10 border border-blueprint-border bg-blueprint-bg flex items-center justify-center">
                 <span class="font-mono text-sm font-bold text-blueprint-text">{{ userInitials }}</span>
@@ -79,6 +82,16 @@
                 <p class="font-sans text-xs text-blueprint-text-secondary">Active Session</p>
               </div>
             </div>
+            <button
+              type="button"
+              aria-label="Close menu"
+              class="w-11 h-11 flex items-center justify-center text-blueprint-text hover:bg-blueprint-bg"
+              @click="mobileSidebarOpen = false"
+            >
+              <svg class="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="square" stroke-linejoin="miter" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>
+              </svg>
+            </button>
           </div>
 
           <!-- Navigation -->
@@ -114,7 +127,7 @@
       </Transition>
 
       <!-- Main Content Area -->
-      <main class="flex-1 overflow-auto">
+      <main class="flex-1 min-h-0 min-w-0 overflow-auto">
         <RouterView />
       </main>
     </div>
@@ -154,7 +167,8 @@ const navigation = computed(() => {
   const nav = authStore.user?.role === 'Admin' ? adminNavigation : userNavigation;
   return nav.map(item => ({
     ...item,
-    current: route.path === item.href
+    // Admins can also land on /alerts or /rates, for example from "Set alert"
+    current: route.path === item.href || route.path === item.href.replace('/admin/', '/')
   }));
 });
 
