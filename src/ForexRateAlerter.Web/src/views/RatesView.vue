@@ -396,7 +396,7 @@
                   <div class="flex items-center justify-between mb-4">
                     <h3 class="text-sm font-sans font-semibold text-blueprint-text uppercase tracking-wide">History</h3>
                     <div class="flex items-center gap-2">
-                                            <select 
+                      <select
                         v-model="chartPeriod"
                         aria-label="Period"
                         @change="loadChartData"
