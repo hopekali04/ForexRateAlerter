@@ -8,6 +8,7 @@ using ForexRateAlerter.Core.DTOs;
 using ForexRateAlerter.Core.Interfaces;
 using ForexRateAlerter.Core.Models;
 using ForexRateAlerter.Infrastructure.Data;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 
 using Microsoft.Extensions.Logging;
@@ -16,16 +17,21 @@ namespace ForexRateAlerter.Infrastructure.Services
 {
     public class AuthService : IAuthService
     {
+        private static readonly TimeSpan ResetLifetime = TimeSpan.FromHours(1);
+        private static readonly TimeSpan ResetCooldown = TimeSpan.FromMinutes(2);
+
         private readonly ApplicationDbContext _context;
         private readonly IConfiguration _configuration;
         private readonly IEmailService _emailService;
+        private readonly IMemoryCache _cache;
         private readonly ILogger<AuthService> _logger;
 
-        public AuthService(ApplicationDbContext context, IConfiguration configuration, IEmailService emailService, ILogger<AuthService> logger)
+        public AuthService(ApplicationDbContext context, IConfiguration configuration, IEmailService emailService, IMemoryCache cache, ILogger<AuthService> logger)
         {
             _context = context;
             _configuration = configuration;
             _emailService = emailService;
+            _cache = cache;
             _logger = logger;
         }
 
@@ -41,7 +47,7 @@ namespace ForexRateAlerter.Infrastructure.Services
                     return (false, string.Empty, null, "Invalid email or password");
                 }
 
-                var token = GenerateJwtToken(user.Id, user.Email, user.Role.ToString());
+                var token = GenerateJwtToken(user);
                 
                 var userResponse = new UserResponseDto
                 {
@@ -176,16 +182,58 @@ namespace ForexRateAlerter.Infrastructure.Services
             }
         }
 
-        public string GenerateJwtToken(int userId, string email, string role)
+        public async Task RequestPasswordResetAsync(string email)
+        {
+            var appUrl = _configuration["App:BaseUrl"];
+            if (string.IsNullOrWhiteSpace(appUrl))
+            {
+                _logger.LogError("Password reset emails are off: App:BaseUrl is not set");
+                return;
+            }
+
+            var user = await _context.Users
+                .FirstOrDefaultAsync(u => u.Email.ToLower() == email.ToLower() && u.IsActive);
+
+            // One email per account per cooldown, so the form can't be used to flood an inbox
+            if (user == null || _cache.TryGetValue($"password-reset:{user.Id}", out _)) return;
+            _cache.Set($"password-reset:{user.Id}", true, ResetCooldown);
+
+            var token = PasswordTokens.CreateReset(user, _configuration["Jwt:Key"]!, DateTimeOffset.UtcNow.Add(ResetLifetime));
+
+            // After the #, the token stays out of server logs and referrer headers
+            var link = $"{appUrl.TrimEnd('/')}/reset-password#{token}";
+
+            // Not awaited: a slower answer would reveal that the address has an account
+            _ = Task.Run(() => _emailService.SendPasswordResetEmailAsync(user.Email, user.FirstName, link, ResetLifetime));
+        }
+
+        public async Task<(bool Success, string Error)> ResetPasswordAsync(string token, string newPassword)
+        {
+            var userId = PasswordTokens.ReadUserId(token);
+            var user = await _context.Users.FirstOrDefaultAsync(u => u.Id == userId && u.IsActive);
+
+            if (user == null || !PasswordTokens.IsValidReset(token, user, _configuration["Jwt:Key"]!, DateTimeOffset.UtcNow))
+            {
+                return (false, "This reset link has expired or was already used.");
+            }
+
+            user.PasswordHash = BCrypt.Net.BCrypt.HashPassword(newPassword);
+            user.UpdatedAt = DateTime.UtcNow;
+            await _context.SaveChangesAsync();
+            return (true, string.Empty);
+        }
+
+        public string GenerateJwtToken(User user)
         {
             var key = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(_configuration["Jwt:Key"]!));
             var credentials = new SigningCredentials(key, SecurityAlgorithms.HmacSha256);
 
             var claims = new[]
             {
-                new Claim(ClaimTypes.NameIdentifier, userId.ToString()),
-                new Claim(ClaimTypes.Email, email),
-                new Claim(ClaimTypes.Role, role)
+                new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
+                new Claim(ClaimTypes.Email, user.Email),
+                new Claim(ClaimTypes.Role, user.Role.ToString()),
+                new Claim(PasswordTokens.SessionClaim, PasswordTokens.SessionStamp(user.PasswordHash, _configuration["Jwt:Key"]!))
             };
 
             var token = new JwtSecurityToken(

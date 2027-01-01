@@ -24,6 +24,8 @@ services:
       # Daily baseline (exchangerate-api.com)
       - ExchangeRateApi__BaseUrl=https://v6.exchangerate-api.com/v6
       - ExchangeRateApi__ApiKey=${EXCHANGE_RATE_API_KEY}
+      # Where users open the app; password reset links point here
+      - App__BaseUrl=${APP_URL:-http://localhost:5000}
       - Email__SmtpHost=${SMTP_HOST}
       - Email__SmtpPort=${SMTP_PORT}
       - Email__SmtpUser=${SMTP_USER}

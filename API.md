@@ -62,6 +62,21 @@ Registers a new user in the system.
     }
     ```
 
+### `POST /api/auth/forgot-password`
+
+Emails a password reset link, valid for one hour. The answer is the same whether or not the address has an account. Repeat requests within two minutes send nothing.
+
+-   **Authentication**: None
+-   **Request Body**: `{ "email": "user@example.com" }`
+
+### `POST /api/auth/reset-password`
+
+Sets a new password (at least 8 characters) and signs the user out everywhere.
+
+-   **Authentication**: None
+-   **Request Body**: `{ "token": "<the part of the link after #>", "password": "YourNewPassword123!" }`
+-   **Error Response (400 Bad Request)**: the link has expired or was already used, or the password is too short.
+
 ### `POST /api/auth/login`
 
 Authenticates a user and returns a JWT.
