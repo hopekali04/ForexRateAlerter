@@ -1,39 +1,55 @@
-version: '3.8'
-
 services:
   api:
     build: .
     ports:
-      - "5000:80"
-      - "5001:443"
+      - "5000:8080"
     environment:
-      - ASPNETCORE_ENVIRONMENT=Development
-      - ConnectionStrings__DefaultConnection=Server=db;Database=ForexRateAlerterDb;User Id=sa;Password=YourStrong!Passw0rd;TrustServerCertificate=true
-      - Jwt__Key=YourSuperSecretJwtKeyThatIsAtLeast32CharactersLong!
+      # Production serves the built web app from the API
+      - ASPNETCORE_ENVIRONMENT=Production
+      - ConnectionStrings__DefaultConnection=Server=db;Database=ForexRateAlerterDb;User Id=sa;Password=${DB_PASSWORD:?set DB_PASSWORD in .env};TrustServerCertificate=true
+      - Jwt__Key=${JWT_KEY:?set JWT_KEY in .env}
       - Jwt__Issuer=ForexRateAlerter
       - Jwt__Audience=ForexRateAlerterUsers
-      - ExchangeRateApi__BaseUrl=http://api.exchangerate-api.com/v4
+      # Hourly rates (fxratesapi.com)
+      - fxapi__BaseUrl=${FXAPI_BASE_URL:-https://api.fxratesapi.com/}
+      - fxapi__Key=${FXAPI_KEY:?set FXAPI_KEY in .env}
+      - fxapi__SupportedCurrencies__0=USD
+      - fxapi__SupportedCurrencies__1=EUR
+      - fxapi__SupportedCurrencies__2=GBP
+      - fxapi__SupportedCurrencies__3=MWK
+      - fxapi__SupportedCurrencies__4=ZAR
+      - fxapi__SupportedCurrencies__5=JPY
+      - fxapi__SupportedCurrencies__6=CAD
+      - fxapi__SupportedCurrencies__7=AUD
+      # Daily baseline (exchangerate-api.com)
+      - ExchangeRateApi__BaseUrl=https://v6.exchangerate-api.com/v6
       - ExchangeRateApi__ApiKey=${EXCHANGE_RATE_API_KEY}
       - Email__SmtpHost=${SMTP_HOST}
       - Email__SmtpPort=${SMTP_PORT}
       - Email__SmtpUser=${SMTP_USER}
       - Email__SmtpPassword=${SMTP_PASSWORD}
       - Email__FromEmail=${FROM_EMAIL}
+      - Serilog__WriteTo__0__Name=Console
     depends_on:
-      - db
-    volumes:
-      - ./logs:/app/logs
+      db:
+        condition: service_healthy
 
   db:
     image: mcr.microsoft.com/mssql/server:2022-latest
     environment:
       - ACCEPT_EULA=Y
-      - SA_PASSWORD=YourStrong!Passw0rd
+      - MSSQL_SA_PASSWORD=${DB_PASSWORD:?set DB_PASSWORD in .env}
       - MSSQL_PID=Express
     ports:
-      - "1433:1433"
+      - "127.0.0.1:1433:1433"
     volumes:
       - sqlserver_data:/var/opt/mssql
+    healthcheck:
+      test: ["CMD-SHELL", "/opt/mssql-tools18/bin/sqlcmd -C -S localhost -U sa -P \"$$MSSQL_SA_PASSWORD\" -Q 'SELECT 1'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 10s
 
 volumes:
   sqlserver_data:

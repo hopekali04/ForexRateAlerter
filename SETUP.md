@@ -2,6 +2,15 @@
 
 This guide provides detailed, step-by-step instructions for setting up the Forex Rate Alerter application in a local development environment.
 
+## Quick start with Docker
+
+```bash
+cp .env.example .env   # then fill in DB_PASSWORD, JWT_KEY and FXAPI_KEY
+docker compose up --build
+```
+
+The web app and API are served at <http://localhost:5000>. The rest of this guide covers running without Docker.
+
 ## Prerequisites
 
 Before you begin, ensure you have the following tools installed on your machine:
@@ -70,13 +79,34 @@ dotnet user-secrets set "Email:SmtpPassword" "your_smtp_password"
 dotnet user-secrets set "Email:FromEmail" "noreply@forexratealerter.com"
 ```
 
-#### d. Configure the Exchange Rate API Key
+#### d. Configure the Rate APIs
 
-The application requires an API key from a provider to fetch exchange rates.
+Hourly rates come from [fxratesapi.com](https://fxratesapi.com). Without these settings no rates are loaded. Keep the trailing slash on the URL.
+
+```bash
+dotnet user-secrets set "fxapi:BaseUrl" "https://api.fxratesapi.com/"
+dotnet user-secrets set "fxapi:Key" "YOUR_FXRATESAPI_KEY"
+dotnet user-secrets set "fxapi:SupportedCurrencies:0" "USD"
+dotnet user-secrets set "fxapi:SupportedCurrencies:1" "EUR"
+dotnet user-secrets set "fxapi:SupportedCurrencies:2" "GBP"
+dotnet user-secrets set "fxapi:SupportedCurrencies:3" "MWK"
+dotnet user-secrets set "fxapi:SupportedCurrencies:4" "ZAR"
+dotnet user-secrets set "fxapi:SupportedCurrencies:5" "JPY"
+dotnet user-secrets set "fxapi:SupportedCurrencies:6" "CAD"
+dotnet user-secrets set "fxapi:SupportedCurrencies:7" "AUD"
+```
+
+The daily baseline comes from [exchangerate-api.com](https://www.exchangerate-api.com).
 
 ```bash
 dotnet user-secrets set "ExchangeRateApi:ApiKey" "YOUR_EXCHANGE_RATE_API_KEY"
-dotnet user-secrets set "ExchangeRateApi:BaseUrl" "https://api.exchangerate-api.com/v4" # Or your provider's URL
+dotnet user-secrets set "ExchangeRateApi:BaseUrl" "https://v6.exchangerate-api.com/v6"
+```
+
+#### e. Turn on console logging
+
+```bash
+dotnet user-secrets set "Serilog:WriteTo:0:Name" "Console"
 ```
 
 ## 3. Apply Database Migrations
@@ -90,6 +120,16 @@ Once the connection string is configured, you need to create the database and ap
     dotnet ef database update
     ```
     This command will connect to your SQL Server instance, create the `ForexRateAlerterDB` database (if it doesn't exist), and create all the necessary tables.
+
+The API also applies pending migrations when it starts.
+
+#### Create the first admin
+
+Registration always creates a normal user. Register an account, then promote it in the database and sign in again:
+
+```sql
+UPDATE Users SET Role = 2 WHERE Email = 'you@example.com';
+```
 
 ## 4. Build and Run the Application
 
@@ -198,7 +238,7 @@ dotnet test
 To specifically test the SMTP connectivity (ensuring your email settings are correct):
 
 ```bash
-dotnet test src/ForexRateAlerter.Tests/ForexRateAlerter.Tests.csproj --filter "FullyQualifiedName~EmailServiceIntegrationTests"
+dotnet test src/ForexRateAlerter.Tests/ForexRateAlerter.Tests.csproj --filter "FullyQualifiedName~EmailServiceIntegrationTests.SendTestEmail_Should_Succeed"
 ```
 
 *Note: The integration tests use the credentials configured in the test project's `appsettings.json` or environment variables.*

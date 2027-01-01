@@ -1,0 +1,62 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+      - run: dotnet test src/ForexRateAlerter.Tests
+
+  frontend:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: src/ForexRateAlerter.Web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm ci
+      - run: npm run build
+
+  fresh-install:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the stack on an empty database
+        run: |
+          {
+            echo "DB_PASSWORD=Ci-$(openssl rand -hex 12)-A1"
+            echo "JWT_KEY=$(openssl rand -hex 32)"
+            echo "FXAPI_KEY=none"
+            # Nothing listens here: the app has to start while the rate feed is down
+            echo "FXAPI_BASE_URL=http://127.0.0.1:9/"
+          } > .env
+          docker compose up -d --build
+      - name: Check the web app, registration, login and queries
+        run: |
+          curl -sSf --retry 30 --retry-delay 2 --retry-all-errors http://localhost:5000/ | grep -q 'id="app"'
+          api=http://localhost:5000/api
+          password=$(openssl rand -hex 12)
+          curl -sSf -H 'Content-Type: application/json' "$api/auth/register" \
+            -d "{\"email\":\"ci@example.com\",\"password\":\"$password\",\"firstName\":\"C\",\"lastName\":\"I\"}"
+          token=$(curl -sSf -H 'Content-Type: application/json' "$api/auth/login" \
+            -d "{\"email\":\"ci@example.com\",\"password\":\"$password\"}" | jq -r .token)
+          for path in alert exchangerate/latest-enriched exchangerate/top-movers exchangerate/ohlc/USD/EUR; do
+            echo; echo "$path"
+            curl -sSf -H "Authorization: Bearer $token" "$api/$path"
+          done
+      - if: failure()
+        run: docker compose logs --tail 200
