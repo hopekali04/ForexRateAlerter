@@ -140,7 +140,7 @@ namespace ForexRateAlerter.Infrastructure.Services
         {
             var activeAlerts = await _context.Alerts
                 .Include(a => a.User)
-                .Where(a => a.IsActive)
+                .Where(a => a.IsActive && a.User.IsActive)
                 .ToListAsync();
 
             var processedCount = 0;
@@ -154,13 +154,8 @@ namespace ForexRateAlerter.Infrastructure.Services
 
                     if (currentRate == null) continue;
 
-                    var isTriggered = alert.Condition switch
-                    {
-                        AlertCondition.GreaterThan => currentRate.Rate > alert.TargetRate,
-                        AlertCondition.LessThan => currentRate.Rate < alert.TargetRate,
-                        AlertCondition.EqualTo => Math.Abs(currentRate.Rate - alert.TargetRate) < 0.001m,
-                        _ => false
-                    };
+                    var isTriggered =
+                        IsConditionMet(alert, currentRate.Rate) && await IsArmedAsync(alert);
 
                     if (isTriggered)
                     {
@@ -192,8 +187,14 @@ namespace ForexRateAlerter.Infrastructure.Services
 
                         _context.AlertLogs.Add(alertLog);
 
-                        // Update alert last triggered time
-                        alert.LastTriggeredAt = DateTime.UtcNow;
+                        // Left unset when the email failed, so the next pass tries again
+                        if (emailSent)
+                        {
+                            alert.LastTriggeredAt = DateTime.UtcNow;
+                        }
+
+                        // Saved per alert, so a later failure can't cause this email to be sent again
+                        await _context.SaveChangesAsync();
 
                         processedCount++;
                         _logger.LogInformation($"Alert {alert.Id} triggered for user {alert.User.Email}");
@@ -205,12 +206,34 @@ namespace ForexRateAlerter.Infrastructure.Services
                 }
             }
 
-            if (processedCount > 0)
-            {
-                await _context.SaveChangesAsync();
-            }
-
             return processedCount;
+        }
+
+        private static bool IsConditionMet(Alert alert, decimal rate) => alert.Condition switch
+        {
+            AlertCondition.GreaterThan => rate > alert.TargetRate,
+            AlertCondition.LessThan => rate < alert.TargetRate,
+            // Within 0.1% of the target, so it means the same for USD/MWK as for MWK/USD
+            AlertCondition.EqualTo => Math.Abs(rate - alert.TargetRate) <= alert.TargetRate * 0.001m,
+            _ => false
+        };
+
+        /// <summary>
+        /// An alert that has fired stays quiet until the rate has left the condition again or the user has
+        /// changed the alert. Otherwise it would send an email on every pass while the condition holds.
+        /// </summary>
+        private async Task<bool> IsArmedAsync(Alert alert)
+        {
+            if (alert.LastTriggeredAt == null || alert.UpdatedAt > alert.LastTriggeredAt) return true;
+
+            var ratesSince = await _context.ExchangeRateHistory
+                .Where(r => r.BaseCurrency == alert.BaseCurrency
+                    && r.TargetCurrency == alert.TargetCurrency
+                    && r.CreatedAt > alert.LastTriggeredAt)
+                .Select(r => r.Rate)
+                .ToListAsync();
+
+            return ratesSince.Any(rate => !IsConditionMet(alert, rate));
         }
     }
 }

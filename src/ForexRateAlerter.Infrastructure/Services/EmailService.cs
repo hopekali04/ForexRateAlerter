@@ -41,8 +41,8 @@ namespace ForexRateAlerter.Infrastructure.Services
                         <h2 style='color: #2563eb;'>Forex Rate Alert Triggered!</h2>
                         <div style='background: #f8fafc; padding: 20px; border-radius: 8px; margin: 20px 0;'>
                             <p><strong>Currency Pair:</strong> {baseCurrency}/{targetCurrency}</p>
-                            <p><strong>Current Rate:</strong> {currentRate:F4}</p>
-                            <p><strong>Target Rate:</strong> {targetRate:F4}</p>
+                            <p><strong>Current Rate:</strong> {currentRate:0.0000##}</p>
+                            <p><strong>Target Rate:</strong> {targetRate:0.0000##}</p>
                             <p><strong>Condition:</strong> {condition}</p>
                             <p><strong>Triggered At:</strong> {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} UTC</p>
                         </div>
@@ -88,7 +88,7 @@ namespace ForexRateAlerter.Infrastructure.Services
                 var body = $@"
                     <html>
                     <body style='font-family: Arial, sans-serif;'>
-                        <h2 style='color: #2563eb;'>Welcome to Forex Rate Alerter, {firstName}!</h2>
+                        <h2 style='color: #2563eb;'>Welcome to Forex Rate Alerter, {WebUtility.HtmlEncode(firstName)}!</h2>
                         <p>Thank you for registering with our service. You can now:</p>
                         <ul>
                             <li>Set up custom forex rate alerts</li>

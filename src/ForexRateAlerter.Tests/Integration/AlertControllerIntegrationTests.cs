@@ -107,5 +107,30 @@ namespace ForexRateAlerter.Tests.Integration
             // Assert
             Assert.That(response.StatusCode, Is.EqualTo(HttpStatusCode.Created));
         }
+
+        [Test]
+        public async Task DeactivatedUser_TokenStopsWorking()
+        {
+            _client.DefaultRequestHeaders.Authorization = new AuthenticationHeaderValue("Bearer", _authToken);
+            Assert.That((await _client.GetAsync("/api/alert")).StatusCode, Is.EqualTo(HttpStatusCode.OK));
+
+            await SetActive(false);
+            try
+            {
+                Assert.That((await _client.GetAsync("/api/alert")).StatusCode, Is.EqualTo(HttpStatusCode.Unauthorized));
+            }
+            finally
+            {
+                await SetActive(true);
+            }
+        }
+
+        private async Task SetActive(bool isActive)
+        {
+            using var scope = _factory.Services.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<ApplicationDbContext>();
+            (await db.Users.SingleAsync(u => u.Email == "testuser@example.com")).IsActive = isActive;
+            await db.SaveChangesAsync();
+        }
     }
 }

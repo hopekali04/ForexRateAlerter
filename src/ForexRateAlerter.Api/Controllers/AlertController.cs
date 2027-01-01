@@ -1,8 +1,10 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Options;
 using System.Security.Claims;
 using ForexRateAlerter.Core.DTOs;
 using ForexRateAlerter.Core.Interfaces;
+using ForexRateAlerter.Core.Models;
 
 namespace ForexRateAlerter.Api.Controllers
 {
@@ -12,10 +14,12 @@ namespace ForexRateAlerter.Api.Controllers
     public class AlertController : ControllerBase
     {
         private readonly IAlertService _alertService;
+        private readonly string[] _supportedCurrencies;
 
-        public AlertController(IAlertService alertService)
+        public AlertController(IAlertService alertService, IOptions<ExternalApiSettings> apiSettings)
         {
             _alertService = alertService;
+            _supportedCurrencies = apiSettings.Value.SupportedCurrencies;
         }
 
         private int GetCurrentUserId()
@@ -32,6 +36,17 @@ namespace ForexRateAlerter.Api.Controllers
         {
             if (!ModelState.IsValid)
                 return BadRequest(ModelState);
+
+            var baseCurrency = createAlertDto.BaseCurrency.ToUpperInvariant();
+            var targetCurrency = createAlertDto.TargetCurrency.ToUpperInvariant();
+
+            if (baseCurrency == targetCurrency)
+                return BadRequest(new { error = "Choose two different currencies." });
+
+            // An alert on a currency without rates would never fire
+            if (_supportedCurrencies.Length > 0
+                && !(_supportedCurrencies.Contains(baseCurrency) && _supportedCurrencies.Contains(targetCurrency)))
+                return BadRequest(new { error = $"Supported currencies: {string.Join(", ", _supportedCurrencies)}." });
 
             var userId = GetCurrentUserId();
             var alert = await _alertService.CreateAlertAsync(userId, createAlertDto);

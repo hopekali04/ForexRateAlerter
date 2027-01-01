@@ -2,9 +2,12 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using Microsoft.OpenApi.Models;
+using System.Security.Claims;
 using System.Text;
+using System.Threading.RateLimiting;
 using Serilog;
 using ForexRateAlerter.Core.Interfaces;
+using ForexRateAlerter.Core.Models;
 using ForexRateAlerter.Infrastructure.Data;
 using ForexRateAlerter.Infrastructure.Services;
 
@@ -78,9 +81,38 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
             ValidAudience = builder.Configuration["Jwt:Audience"],
             IssuerSigningKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(builder.Configuration["Jwt:Key"]!))
         };
+        options.Events = new JwtBearerEvents
+        {
+            // Tokens last 7 days, so check that the account is still active and has the same role
+            OnTokenValidated = async context =>
+            {
+                var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
+                var role = context.Principal!.FindFirstValue(ClaimTypes.Role);
+                var isCurrent = int.TryParse(context.Principal!.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+                    && Enum.TryParse<UserRole>(role, out var tokenRole)
+                    && await db.Users.AnyAsync(u => u.Id == id && u.IsActive && u.Role == tokenRole);
+
+                if (!isCurrent)
+                {
+                    context.Fail("The account was deactivated or changed.");
+                }
+            }
+        };
     });
 
 builder.Services.AddAuthorization();
+
+// Slow down password guessing and bulk sign-ups
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, token) =>
+        await context.HttpContext.Response.WriteAsJsonAsync(
+            new { error = "Too many attempts. Please wait a minute and try again." }, token);
+    options.AddPolicy("auth", context => RateLimitPartition.GetFixedWindowLimiter(
+        context.Connection.RemoteIpAddress?.ToString() ?? "unknown",
+        _ => new FixedWindowRateLimiterOptions { PermitLimit = 10, Window = TimeSpan.FromMinutes(1) }));
+});
 
 builder.Services.AddControllers();
 builder.Services.AddEndpointsApiExplorer();
@@ -176,6 +208,7 @@ else
 
 // app.UseHttpsRedirection();
 app.UseCors("DefaultPolicy");
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.MapControllers();

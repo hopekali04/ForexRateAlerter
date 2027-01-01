@@ -15,17 +15,19 @@ namespace ForexRateAlerter.Core.DTOs
         [MinLength(3)]
         public string TargetCurrency { get; set; } = string.Empty;
         
+        [EnumDataType(typeof(AlertCondition))]
         public AlertCondition Condition { get; set; }
         
-        [Range(0.001, double.MaxValue)]
+        [Range(0.000001, 999999999999)]
         public decimal TargetRate { get; set; }
     }
 
     public class UpdateAlertDto
     {
+        [EnumDataType(typeof(AlertCondition))]
         public AlertCondition? Condition { get; set; }
         
-        [Range(0.001, double.MaxValue)]
+        [Range(0.000001, 999999999999)]
         public decimal? TargetRate { get; set; }
         
         public bool? IsActive { get; set; }
