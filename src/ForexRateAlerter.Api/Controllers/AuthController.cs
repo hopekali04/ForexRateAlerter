@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.RateLimiting;
 using ForexRateAlerter.Core.DTOs;
 using ForexRateAlerter.Core.Interfaces;
 
@@ -20,6 +21,7 @@ namespace ForexRateAlerter.Api.Controllers
         /// Register a new user
         /// </summary>
         [HttpPost("register")]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> Register([FromBody] RegisterDto registerDto)
         {
             if (!ModelState.IsValid)
@@ -37,6 +39,7 @@ namespace ForexRateAlerter.Api.Controllers
         /// Login user
         /// </summary>
         [HttpPost("login")]
+        [EnableRateLimiting("auth")]
         public async Task<IActionResult> Login([FromBody] LoginDto loginDto)
         {
             if (!ModelState.IsValid)

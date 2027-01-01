@@ -170,6 +170,11 @@ namespace ForexRateAlerter.Api.Controllers
         [HttpPost("users")]
         public async Task<IActionResult> CreateUser([FromBody] CreateUserDto dto)
         {
+            if (!TryParseRole(dto.Role, out var role))
+            {
+                return BadRequest(new { message = "Role must be User or Admin" });
+            }
+
             if (await _context.Users.AnyAsync(u => u.Email == dto.Email))
             {
                 return BadRequest(new { message = "Email already exists" });
@@ -181,7 +186,7 @@ namespace ForexRateAlerter.Api.Controllers
                 PasswordHash = BCrypt.Net.BCrypt.HashPassword(dto.Password),
                 FirstName = dto.FirstName,
                 LastName = dto.LastName,
-                Role = Enum.Parse<ForexRateAlerter.Core.Models.UserRole>(dto.Role),
+                Role = role,
                 IsActive = dto.IsActive,
                 CreatedAt = DateTime.UtcNow,
                 UpdatedAt = DateTime.UtcNow
@@ -214,6 +219,19 @@ namespace ForexRateAlerter.Api.Controllers
                 return NotFound(new { message = "User not found" });
             }
 
+            if (!TryParseRole(dto.Role, out var role))
+            {
+                return BadRequest(new { message = "Role must be User or Admin" });
+            }
+
+            // Prevent demoting or deactivating the last admin
+            if (user.Role == ForexRateAlerter.Core.Models.UserRole.Admin && user.IsActive
+                && (role != ForexRateAlerter.Core.Models.UserRole.Admin || !dto.IsActive)
+                && !await _context.Users.AnyAsync(u => u.Id != id && u.IsActive && u.Role == ForexRateAlerter.Core.Models.UserRole.Admin))
+            {
+                return BadRequest(new { message = "Cannot demote or deactivate the last active admin user" });
+            }
+
             // Check if email is being changed and already exists
             if (dto.Email != user.Email && await _context.Users.AnyAsync(u => u.Email == dto.Email))
             {
@@ -223,7 +241,7 @@ namespace ForexRateAlerter.Api.Controllers
             user.Email = dto.Email;
             user.FirstName = dto.FirstName;
             user.LastName = dto.LastName;
-            user.Role = Enum.Parse<ForexRateAlerter.Core.Models.UserRole>(dto.Role);
+            user.Role = role;
             user.IsActive = dto.IsActive;
             user.UpdatedAt = DateTime.UtcNow;
 
@@ -246,6 +264,10 @@ namespace ForexRateAlerter.Api.Controllers
                 user.UpdatedAt
             });
         }
+
+        // Enum.TryParse alone would also accept any number
+        private static bool TryParseRole(string value, out ForexRateAlerter.Core.Models.UserRole role) =>
+            Enum.TryParse(value, out role) && Enum.IsDefined(role);
 
         /// <summary>
         /// Delete a user (Admin only)
