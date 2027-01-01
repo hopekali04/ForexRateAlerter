@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Storage.ValueConversion;
 using ForexRateAlerter.Core.Models;
 
 namespace ForexRateAlerter.Infrastructure.Data
@@ -14,6 +15,19 @@ namespace ForexRateAlerter.Infrastructure.Data
         public DbSet<ExchangeRate> ExchangeRates { get; set; }
         public DbSet<ExchangeRateHistory> ExchangeRateHistory { get; set; }
         public DbSet<AlertLog> AlertLogs { get; set; }
+
+        protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
+        {
+            // SQL Server drops the kind, and without it timestamps are sent to browsers with no "Z"
+            // and get read as local time.
+            configurationBuilder.Properties<DateTime>().HaveConversion<UtcDateTimeConverter>();
+        }
+
+        private sealed class UtcDateTimeConverter : ValueConverter<DateTime, DateTime>
+        {
+            public UtcDateTimeConverter()
+                : base(v => v, v => DateTime.SpecifyKind(v, DateTimeKind.Utc)) { }
+        }
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
