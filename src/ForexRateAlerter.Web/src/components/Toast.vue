@@ -3,7 +3,8 @@
     <Transition name="toast">
       <div 
         v-if="isVisible"
-        class="fixed top-4 right-4 z-50 bg-white border-2 min-w-[320px] max-w-md"
+        role="status"
+        class="fixed top-4 left-4 right-4 sm:left-auto sm:w-96 z-50 bg-white border-2"
         :class="borderColorClass"
       >
         <div class="p-4 flex items-start justify-between">
@@ -21,7 +22,8 @@
           </div>
           <button 
             @click="close"
-            class="text-blueprint-text-secondary hover:text-blueprint-text ml-3"
+            aria-label="Dismiss"
+            class="w-11 h-11 -m-3 ml-1 flex flex-shrink-0 items-center justify-center text-blueprint-text-secondary hover:text-blueprint-text"
           >
             <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path stroke-linecap="square" stroke-linejoin="miter" stroke-width="2" d="M6 18L18 6M6 6l12 12"/>

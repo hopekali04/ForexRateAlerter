@@ -1,6 +1,6 @@
 <template>
-  <div class="min-h-screen bg-[#F8FAFC]">
-    <div class="px-6 py-8 mx-auto max-w-7xl lg:px-8">
+  <div class="min-h-full bg-[#F8FAFC]">
+    <div class="p-4 md:px-6 md:py-8 mx-auto max-w-7xl lg:px-8">
       <!-- Header Section -->
       <div class="mb-8">
         <div class="flex flex-col md:flex-row md:items-center md:justify-between">
