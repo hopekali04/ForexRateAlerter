@@ -117,6 +117,53 @@ namespace ForexRateAlerter.Infrastructure.Services
             }
         }
 
+        public async Task<bool> SendPasswordResetEmailAsync(string toEmail, string firstName, string resetLink, TimeSpan validFor)
+        {
+            try
+            {
+                var smtpHost = _configuration["Email:SmtpHost"];
+                var smtpPort = int.Parse(_configuration["Email:SmtpPort"] ?? "587");
+                var smtpUser = _configuration["Email:SmtpUser"];
+                var smtpPass = _configuration["Email:SmtpPassword"];
+                var fromEmail = _configuration["Email:FromEmail"];
+
+                using var client = new SmtpClient(smtpHost, smtpPort)
+                {
+                    Credentials = new NetworkCredential(smtpUser, smtpPass),
+                    EnableSsl = true
+                };
+
+                var link = WebUtility.HtmlEncode(resetLink);
+                var subject = "Reset your Forex Rate Alerter password";
+                var body = $@"
+                    <html>
+                    <body style='font-family: Arial, sans-serif;'>
+                        <h2 style='color: #2563eb;'>Reset your password</h2>
+                        <p>Hi {WebUtility.HtmlEncode(firstName)}, use this link to choose a new password:</p>
+                        <p><a href='{link}'>{link}</a></p>
+                        <p>It works once and expires in {validFor.TotalMinutes:0} minutes.</p>
+                        <p>If you didn't ask for this, ignore this email. Your password stays the same.</p>
+                        <p style='color: #64748b; font-size: 12px;'>
+                            This is an automated message from Forex Rate Alerter.
+                        </p>
+                    </body>
+                    </html>";
+
+                var message = new MailMessage(fromEmail!, toEmail, subject, body)
+                {
+                    IsBodyHtml = true
+                };
+
+                await client.SendMailAsync(message);
+                return true;
+            }
+            catch (Exception ex)
+            {
+                _logger.LogError(ex, $"Failed to send password reset email to {toEmail}");
+                return false;
+            }
+        }
+
         public async Task<bool> SendTestEmailAsync(string toEmail)
         {
             try

@@ -51,6 +51,7 @@ builder.Services.Configure<ForexRateAlerter.Core.Models.ExternalApiSettings>(
     builder.Configuration.GetSection("fxapi"));
 
 // Register application services
+builder.Services.AddMemoryCache();
 builder.Services.AddScoped<IAuthService, AuthService>();
 builder.Services.AddScoped<IExchangeRateService, ExchangeRateService>();
 builder.Services.AddScoped<IAlertService, AlertService>();
@@ -83,14 +84,19 @@ builder.Services.AddAuthentication(JwtBearerDefaults.AuthenticationScheme)
         };
         options.Events = new JwtBearerEvents
         {
-            // Tokens last 7 days, so check that the account is still active and has the same role
+            // Tokens last 7 days, so check that the account is still active and has the same role and password
             OnTokenValidated = async context =>
             {
                 var db = context.HttpContext.RequestServices.GetRequiredService<ApplicationDbContext>();
                 var role = context.Principal!.FindFirstValue(ClaimTypes.Role);
-                var isCurrent = int.TryParse(context.Principal!.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
+                var passwordHash = int.TryParse(context.Principal!.FindFirstValue(ClaimTypes.NameIdentifier), out var id)
                     && Enum.TryParse<UserRole>(role, out var tokenRole)
-                    && await db.Users.AnyAsync(u => u.Id == id && u.IsActive && u.Role == tokenRole);
+                        ? await db.Users.Where(u => u.Id == id && u.IsActive && u.Role == tokenRole)
+                            .Select(u => u.PasswordHash).FirstOrDefaultAsync()
+                        : null;
+                var isCurrent = passwordHash != null && PasswordTokens.Matches(
+                    context.Principal!.FindFirstValue(PasswordTokens.SessionClaim),
+                    PasswordTokens.SessionStamp(passwordHash, builder.Configuration["Jwt:Key"]!));
 
                 if (!isCurrent)
                 {

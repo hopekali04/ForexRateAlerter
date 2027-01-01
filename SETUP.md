@@ -79,6 +79,12 @@ dotnet user-secrets set "Email:SmtpPassword" "your_smtp_password"
 dotnet user-secrets set "Email:FromEmail" "noreply@forexratealerter.com"
 ```
 
+Password reset emails also need the address where users open the app. Without it, no reset emails are sent.
+
+```bash
+dotnet user-secrets set "App:BaseUrl" "http://localhost:5173"
+```
+
 #### d. Configure the Rate APIs
 
 Hourly rates come from [fxratesapi.com](https://fxratesapi.com). Without these settings no rates are loaded. Keep the trailing slash on the URL.

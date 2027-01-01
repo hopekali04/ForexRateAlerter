@@ -59,6 +59,33 @@ namespace ForexRateAlerter.Api.Controllers
         }
 
         /// <summary>
+        /// Email a password reset link
+        /// </summary>
+        [HttpPost("forgot-password")]
+        [EnableRateLimiting("auth")]
+        public async Task<IActionResult> ForgotPassword([FromBody] ForgotPasswordDto dto)
+        {
+            await _authService.RequestPasswordResetAsync(dto.Email);
+
+            // Same answer either way, so this can't be used to find out who has an account
+            return Ok(new { message = "If that address has an account, a reset link is on its way." });
+        }
+
+        /// <summary>
+        /// Set a new password with the token from a reset link
+        /// </summary>
+        [HttpPost("reset-password")]
+        [EnableRateLimiting("auth")]
+        public async Task<IActionResult> ResetPassword([FromBody] ResetPasswordDto dto)
+        {
+            var result = await _authService.ResetPasswordAsync(dto.Token, dto.Password);
+
+            return result.Success
+                ? Ok(new { message = "Password changed. You can sign in now." })
+                : BadRequest(new { error = result.Error });
+        }
+
+        /// <summary>
         /// Create a new admin user (Admin access required)
         /// </summary>
         [HttpPost("create-admin")]

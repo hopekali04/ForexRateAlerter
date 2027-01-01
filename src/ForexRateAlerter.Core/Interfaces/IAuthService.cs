@@ -1,4 +1,5 @@
 using ForexRateAlerter.Core.DTOs;
+using ForexRateAlerter.Core.Models;
 
 namespace ForexRateAlerter.Core.Interfaces
 {
@@ -8,6 +9,9 @@ namespace ForexRateAlerter.Core.Interfaces
         Task<(bool Success, UserResponseDto? User, string Error)> RegisterAsync(RegisterDto registerDto);
         Task<(bool Success, UserResponseDto? User, string Error)> CreateAdminAsync(RegisterDto registerDto);
         Task<UserResponseDto?> GetUserByIdAsync(int userId);
-        string GenerateJwtToken(int userId, string email, string role);
+        /// <summary>Emails a reset link if the address has an active account. Says nothing about whether it does.</summary>
+        Task RequestPasswordResetAsync(string email);
+        Task<(bool Success, string Error)> ResetPasswordAsync(string token, string newPassword);
+        string GenerateJwtToken(User user);
     }
 }
