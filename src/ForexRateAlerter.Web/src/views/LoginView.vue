@@ -43,7 +43,12 @@
 
             <!-- Password Field -->
             <div>
-              <label for="password" class="block text-sm font-medium text-gray-700 mb-2">Password</label>
+              <div class="flex items-center justify-between mb-2">
+                <label for="password" class="text-sm font-medium text-gray-700">Password</label>
+                <RouterLink to="/forgot-password" class="-my-2 py-2 text-sm font-medium text-green-600 hover:text-green-500">
+                  Forgot password?
+                </RouterLink>
+              </div>
               <div class="relative">
                 <input
                   :type="showPassword ? 'text' : 'password'"
@@ -146,6 +151,7 @@ const showToast = (message: string, type: 'success' | 'error' | 'info' = 'info')
 
 onMounted(() => {
   if (route.query.reason === 'registered') showToast('Account created. You can sign in now.', 'success');
+  if (route.query.reason === 'reset') showToast('Password changed. You can sign in now.', 'success');
   if (route.query.reason === 'expired') showToast('Your session has ended. Please sign in again.');
 });
 
