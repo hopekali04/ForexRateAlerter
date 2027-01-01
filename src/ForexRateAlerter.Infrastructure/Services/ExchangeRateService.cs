@@ -68,48 +68,31 @@ namespace ForexRateAlerter.Infrastructure.Services
 
         public async Task<IEnumerable<EnrichedExchangeRateDto>> GetEnrichedRatesAsync()
         {
+            // ExchangeRates only holds the current rate of each pair, so the stats come from the history.
             var latestRates = await GetLatestRatesAsync();
-            var fromDate = DateTime.UtcNow.AddHours(-24);
+            var windows = await RateWindow.LoadAsync(_context, DateTime.UtcNow.AddHours(-24));
 
-            // Fetch 24h stats using grouping - materialize the groups first to safely access properties
-            var allRatesInWindow = await _context
-                .ExchangeRates.Where(r => r.Timestamp >= fromDate)
-                .ToListAsync();
-
-            var stats = allRatesInWindow
-                .GroupBy(r => new { r.BaseCurrency, r.TargetCurrency })
-                .Where(g => g.Any()) // Ensure group is not empty
-                .Select(g => new
+            return latestRates
+                .Select(rate =>
                 {
-                    g.Key.BaseCurrency,
-                    g.Key.TargetCurrency,
-                    High = g.Max(r => r.Rate),
-                    Low = g.Min(r => r.Rate),
-                    // Get the first rate in the 24h window for the "Open" price
-                    Open = g.OrderBy(r => r.Timestamp).FirstOrDefault()?.Rate ?? 0,
+                    var window =
+                        windows.GetValueOrDefault((rate.BaseCurrency, rate.TargetCurrency))
+                        ?? new RateWindow(rate.Rate, rate.Rate, rate.Rate);
+
+                    return new EnrichedExchangeRateDto
+                    {
+                        BaseCurrency = rate.BaseCurrency,
+                        TargetCurrency = rate.TargetCurrency,
+                        Rate = rate.Rate,
+                        Timestamp = rate.Timestamp,
+                        Source = rate.Source,
+                        High24h = Math.Max(window.High, rate.Rate),
+                        Low24h = Math.Min(window.Low, rate.Rate),
+                        Open24h = window.Open,
+                        Change24h = window.ChangePercent(rate.Rate),
+                    };
                 })
-                .Where(s => s.Open != 0) // Filter out invalid data
                 .ToList();
-
-            return latestRates.Select(rate =>
-            {
-                var s = stats.FirstOrDefault(x =>
-                    x.BaseCurrency == rate.BaseCurrency && x.TargetCurrency == rate.TargetCurrency
-                );
-                return new EnrichedExchangeRateDto
-                {
-                    BaseCurrency = rate.BaseCurrency,
-                    TargetCurrency = rate.TargetCurrency,
-                    Rate = rate.Rate,
-                    Timestamp = rate.Timestamp,
-                    Source = rate.Source,
-                    High24h = s?.High ?? rate.Rate,
-                    Low24h = s?.Low ?? rate.Rate,
-                    Open24h = s?.Open ?? rate.Rate,
-                    Change24h =
-                        (s != null && s.Open != 0) ? ((rate.Rate - s.Open) / s.Open) * 100 : 0,
-                };
-            });
         }
 
         public async Task<IEnumerable<ExchangeRate>> GetAllRatesAsync()
@@ -132,6 +115,7 @@ namespace ForexRateAlerter.Infrastructure.Services
                 );
 
                 bool anyChanges = false;
+                int successfulFetches = 0;
                 var timestamp = DateTime.UtcNow;
 
                 foreach (var baseCurrency in _supportedCurrencies)
@@ -155,6 +139,7 @@ namespace ForexRateAlerter.Infrastructure.Services
 
                     if (apiResponse?.Result == "success" && apiResponse.ConversionRates != null)
                     {
+                        successfulFetches++;
                         _logger.LogInformation(
                             "API Response for {Base}: Result={Result}, Rates Count={Count}, Time Last Update UTC={TimeLastUpdate}",
                             baseCurrency,
@@ -250,6 +235,12 @@ namespace ForexRateAlerter.Infrastructure.Services
                     }
                 }
 
+                if (successfulFetches == 0)
+                {
+                    _logger.LogError("No exchange rates could be fetched for any base currency");
+                    return false;
+                }
+
                 if (anyChanges)
                 {
                     await _context.SaveChangesAsync();
@@ -299,44 +290,52 @@ namespace ForexRateAlerter.Infrastructure.Services
             // Parse timeframe (1m, 5m, 15m, 1h, 1D)
             var (interval, intervalType) = ParseTimeframe(timeframe);
 
-            // Calculate how far back to fetch data
-            var daysToFetch = CalculateDaysToFetch(interval, intervalType, limit);
-            var fromDate = DateTime.UtcNow.AddDays(-daysToFetch);
+            var bucketSize = intervalType switch
+            {
+                "m" => TimeSpan.FromMinutes(interval),
+                "h" => TimeSpan.FromHours(interval),
+                _ => TimeSpan.FromDays(interval),
+            };
+            var fromDate = DateTime.UtcNow - bucketSize * limit;
 
-            // Fetch raw rates
+            // ExchangeRates only holds the current rate of each pair, so candles come from the history.
             var rates = await _context
-                .ExchangeRates.Where(r =>
+                .ExchangeRateHistory.Where(r =>
                     r.BaseCurrency == baseCurrency
                     && r.TargetCurrency == targetCurrency
-                    && r.Timestamp >= fromDate
+                    && r.CreatedAt >= fromDate
                 )
-                .OrderBy(r => r.Timestamp)
-                .Take(limit * 2) // Limit raw records to a reasonable multiple of the requested limit
+                .OrderBy(r => r.CreatedAt)
+                .Select(r => new { r.Rate, r.CreatedAt })
                 .ToListAsync();
 
-            if (!rates.Any())
-                return new List<OHLCData>();
-
-            // Group by timeframe and aggregate to OHLC
             var ohlcData = new List<OHLCData>();
+            decimal? previousClose = null;
 
-            foreach (var group in GroupByTimeframe(rates, interval, intervalType))
+            foreach (
+                var bucket in rates.GroupBy(r => new DateTime(
+                    r.CreatedAt.Ticks - r.CreatedAt.Ticks % bucketSize.Ticks,
+                    DateTimeKind.Utc
+                ))
+            )
             {
-                if (!group.Any())
-                    continue;
+                // Rates are sampled, so a candle opens where the previous one closed.
+                var open = previousClose ?? bucket.First().Rate;
+                var close = bucket.Last().Rate;
 
                 ohlcData.Add(
                     new OHLCData
                     {
-                        Time = group.Key,
-                        Open = group.First().Rate,
-                        High = group.Max(r => r.Rate),
-                        Low = group.Min(r => r.Rate),
-                        Close = group.Last().Rate,
+                        Time = bucket.Key,
+                        Open = open,
+                        High = Math.Max(open, bucket.Max(r => r.Rate)),
+                        Low = Math.Min(open, bucket.Min(r => r.Rate)),
+                        Close = close,
                         BaseCurrency = baseCurrency,
                         TargetCurrency = targetCurrency,
                     }
                 );
+                previousClose = close;
             }
 
             return ohlcData.TakeLast(limit).ToList();
@@ -389,50 +388,6 @@ namespace ForexRateAlerter.Infrastructure.Services
             }
 
             return (interval, unit);
-        }
-
-        private int CalculateDaysToFetch(int interval, string intervalType, int limit)
-        {
-            return intervalType switch
-            {
-                "m" => Math.Max((interval * limit) / (60 * 24), 1), // Minutes to days
-                "h" => Math.Max((interval * limit) / 24, 1), // Hours to days
-                "d" => interval * limit, // Days
-                _ => 7, // Default to 1 week
-            };
-        }
-
-        private IEnumerable<IGrouping<DateTime, ExchangeRate>> GroupByTimeframe(
-            List<ExchangeRate> rates,
-            int interval,
-            string intervalType
-        )
-        {
-            return intervalType switch
-            {
-                "m" => rates.GroupBy(r => new DateTime(
-                    r.Timestamp.Year,
-                    r.Timestamp.Month,
-                    r.Timestamp.Day,
-                    r.Timestamp.Hour,
-                    (r.Timestamp.Minute / interval) * interval,
-                    0
-                )),
-                "h" => rates.GroupBy(r => new DateTime(
-                    r.Timestamp.Year,
-                    r.Timestamp.Month,
-                    r.Timestamp.Day,
-                    (r.Timestamp.Hour / interval) * interval,
-                    0,
-                    0
-                )),
-                "d" => rates.GroupBy(r => new DateTime(
-                    r.Timestamp.Year,
-                    r.Timestamp.Month,
-                    r.Timestamp.Day
-                )),
-                _ => rates.GroupBy(r => r.Timestamp.Date),
-            };
         }
 
         [System.Obsolete(

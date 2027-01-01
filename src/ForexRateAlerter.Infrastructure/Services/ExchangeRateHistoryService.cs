@@ -85,106 +85,50 @@ public class ExchangeRateHistoryService : IExchangeRateHistoryService
                 $"Fetching top {limit} movers for timeframe: {timeframe} (since {lookbackTime:yyyy-MM-dd HH:mm:ss} UTC)"
             );
 
-            // Query historical data - use database-side operations to avoid loading too much into memory
-            var ratesInPeriod = await _context
-                .ExchangeRateHistory.Where(r => r.CreatedAt >= lookbackTime)
-                .GroupBy(r => new { r.BaseCurrency, r.TargetCurrency })
-                .Where(g => g.Count() >= 2) // Need at least 2 data points to calculate change
-                .Select(g => new
+            var latestRates = await _exchangeRateService.GetLatestRatesAsync();
+            var windows = await RateWindow.LoadAsync(_context, lookbackTime);
+
+            // A pair and its inverse are the same move, so only the conventionally quoted side is listed.
+            return latestRates
+                .Where(r =>
+                    IsConventionalQuote(r.BaseCurrency, r.TargetCurrency)
+                    && windows.ContainsKey((r.BaseCurrency, r.TargetCurrency))
+                )
+                .Select(r =>
                 {
-                    Pair = $"{g.Key.BaseCurrency}/{g.Key.TargetCurrency}",
-                    LatestRate = g.OrderByDescending(r => r.CreatedAt).First().Rate,
-                    OldestRate = g.OrderBy(r => r.CreatedAt).First().Rate,
-                    DataPoints = g.Count(),
-                })
-                .ToListAsync();
-
-            // Calculate percentage changes
-            var topMovers = ratesInPeriod
-                .Select(r => new TopMoverDto
-                {
-                    Pair = r.Pair,
-                    LatestRate = r.LatestRate,
-                    OldestRate = r.OldestRate,
-                    ChangePercent =
-                        r.OldestRate != 0
-                            ? ((r.LatestRate - r.OldestRate) / r.OldestRate) * 100
-                            : 0,
-                    Direction =
-                        r.LatestRate > r.OldestRate ? "up"
-                        : r.LatestRate < r.OldestRate ? "down"
-                        : "unchanged",
-                })
-                .Where(m => m.ChangePercent != 0) // Filter out pairs with 0% change
-                .OrderByDescending(m => Math.Abs(m.ChangePercent))
-                .Take(limit)
-                .ToList();
-
-            // If we have movers, return them
-            if (topMovers.Any())
-            {
-                _logger.LogInformation(
-                    $"Found {topMovers.Count} top movers from ExchangeRateHistory"
-                );
-                return topMovers;
-            }
-
-            _logger.LogWarning(
-                "ExchangeRateHistory has data but all pairs have 0% change. Falling back to ExchangeRates table."
-            );
-
-            // Fallback: Use ExchangeRates table (more frequent updates)
-            _logger.LogInformation("Using ExchangeRates table as fallback for top movers");
-
-            // Perform grouping and aggregation on database side to avoid loading entire window into memory
-            var fallbackRates = await _context
-                .ExchangeRates.Where(r => r.Timestamp >= lookbackTime)
-                .GroupBy(r => new { r.BaseCurrency, r.TargetCurrency })
-                .Where(g => g.Count() >= 2) // Need at least 2 data points
-                .Select(g => new
-                {
-                    Pair = g.Key.BaseCurrency + "/" + g.Key.TargetCurrency,
-                    LatestRate = g.OrderByDescending(r => r.Timestamp).First().Rate,
-                    OldestRate = g.OrderBy(r => r.Timestamp).First().Rate,
-                })
-                .ToListAsync();
-
-            if (!fallbackRates.Any())
-            {
-                _logger.LogWarning("No data in ExchangeRates table either");
-                return Enumerable.Empty<TopMoverDto>();
-            }
-
-            topMovers = fallbackRates
-                .Select(r => new TopMoverDto
-                {
-                    Pair = r.Pair,
-                    LatestRate = r.LatestRate,
-                    OldestRate = r.OldestRate,
-                    ChangePercent =
-                        r.OldestRate != 0
-                            ? ((r.LatestRate - r.OldestRate) / r.OldestRate) * 100
-                            : 0,
-                    Direction =
-                        r.LatestRate > r.OldestRate ? "up"
-                        : r.LatestRate < r.OldestRate ? "down"
-                        : "unchanged",
+                    var window = windows[(r.BaseCurrency, r.TargetCurrency)];
+                    return new TopMoverDto
+                    {
+                        Pair = $"{r.BaseCurrency}/{r.TargetCurrency}",
+                        LatestRate = r.Rate,
+                        OldestRate = window.Open,
+                        ChangePercent = window.ChangePercent(r.Rate),
+                        Direction = r.Rate > window.Open ? "up" : "down",
+                    };
                 })
                 .Where(m => m.ChangePercent != 0)
                 .OrderByDescending(m => Math.Abs(m.ChangePercent))
                 .Take(limit)
                 .ToList();
-
-            _logger.LogInformation(
-                $"Found {topMovers.Count} top movers from ExchangeRates table (fallback)"
-            );
-            return topMovers;
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, $"Failed to get top movers for timeframe: {timeframe}");
             throw;
         }
+    }
+
+    // Market quoting order: the currency listed first is the base of the pair.
+    private static readonly string[] QuoteOrder = { "EUR", "GBP", "AUD", "USD", "CAD", "ZAR", "JPY", "MWK" };
+
+    private static bool IsConventionalQuote(string baseCurrency, string targetCurrency)
+    {
+        var baseRank = Array.IndexOf(QuoteOrder, baseCurrency);
+        var targetRank = Array.IndexOf(QuoteOrder, targetCurrency);
+
+        return baseRank >= 0 && targetRank >= 0
+            ? baseRank < targetRank
+            : string.CompareOrdinal(baseCurrency, targetCurrency) < 0;
     }
 
     public async Task<IEnumerable<ExchangeRateDto>> GetHistoricalRatesAsync(
